@@ -262,10 +262,13 @@ textarea:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 .group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; padding-top: 0.5rem; }
 .group-head h2 {
   margin: 0;
+  display: flex; align-items: center; gap: 0.5rem;
   font-family: var(--display); font-weight: 400;
   font-size: 1.625rem; line-height: 1.1;
   color: var(--cranberry);
 }
+.cat-icon { flex: none; display: inline-flex; width: 2.125rem; height: 1.875rem; color: var(--cranberry); }
+.cat-icon svg { width: 100%; height: 100%; overflow: visible; }
 .group-count { font-size: 0.9375rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .group-empty { margin: 0; padding: 0.75rem 0; color: var(--muted); }
 .field select {
@@ -276,12 +279,67 @@ textarea:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 }
 select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 .add-group { padding: 0.75rem 0 0.5rem; }
+
+/* Dankeschön und Fotos */
+.thanks { display: flex; flex-direction: column; gap: 0.875rem; padding-top: 0.25rem; }
+.thanks-title {
+  margin: 0;
+  font-family: var(--display); font-weight: 400;
+  font-size: clamp(1.875rem, 7.5vw, 2.5rem); line-height: 1.05;
+  color: var(--gold);
+  text-wrap: balance;
+}
+.thanks-text { margin: 0; color: #cfdcd5; max-width: 34rem; }
+.thanks-msg { margin: 0; color: #cfdcd5; }
+.thanks-msg.bad, .upload .note.bad { color: #ffb4bd; }
+.upload { display: flex; flex-direction: column; gap: 0.625rem; }
+.upload .field { display: flex; flex-direction: column; gap: 0.25rem; }
+.upload label[for="p-name"] { font-size: 0.875rem; color: #cfdcd5; }
+.upload input[type="text"] {
+  font: inherit; font-size: 1rem; width: 100%;
+  color: var(--ink); background: var(--snow);
+  border: 1.5px solid transparent; border-radius: 4px;
+  padding: 0.5rem 0.625rem;
+}
+.upload .note { margin: 0; font-size: 0.9375rem; color: #cfdcd5; }
+.file-btn {
+  display: inline-flex; align-items: center;
+  font-weight: 600; border-radius: 999px;
+  padding: 0.625rem 1.125rem; cursor: pointer;
+}
+.file-btn.is-busy { opacity: 0.6; cursor: progress; }
+#photo-input:focus-visible + .file-btn { outline: 3px solid var(--gold); outline-offset: 2px; }
+.gallery {
+  list-style: none; margin: 0; padding: 0;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 0.5rem;
+}
+.tile {
+  position: relative; display: block; width: 100%;
+  aspect-ratio: 1; padding: 0; overflow: hidden;
+  border-radius: 6px; border: none;
+  background: rgba(238, 243, 240, 0.1);
+}
+.tile img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .3s; }
+.tile img.loaded { opacity: 1; }
+.tile-name {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  padding: 1.25rem 0.5rem 0.375rem;
+  background: linear-gradient(transparent, rgba(14, 39, 31, 0.85));
+  color: var(--snow); font-size: 0.8125rem; font-weight: 500; text-align: left;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lb-veil { background: rgba(8, 22, 17, 0.94); }
+.lightbox { width: 100%; max-width: 60rem; display: flex; flex-direction: column; gap: 0.75rem; align-items: center; }
+.lb-stage { width: 100%; display: flex; justify-content: center; }
+.lb-img { max-width: 100%; max-height: 72vh; border-radius: 4px; background: rgba(238, 243, 240, 0.08); min-width: 8rem; min-height: 8rem; }
+.lb-cap { margin: 0; color: #cfdcd5; font-size: 0.9375rem; text-align: center; font-variant-numeric: tabular-nums; }
+.lb-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; }
+.lb-tools .lb-del { margin-left: 0; color: #ffb4bd; border-color: rgba(255, 180, 189, 0.5); padding: 0.625rem 1.125rem; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .tile img { transition: none; } }
 .sr-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>
-<script>
-  // Hier die Web-App-URL aus Google Apps Script einsetzen (endet auf /exec):
-  window.LISTE_URL = "https://script.google.com/macros/s/AKfycbwkTrbH_bxlqRqldxxR0h8CMSjkzOSQc3JytkJgpLIZcVAo4HucFgYhwMkJOVRcHlgKkQ/exec";
-</script>
+<!-- Die Web-App-URL steht in config.js, damit index.html ohne Anpassung ersetzt werden kann. -->
+<script src="config.js"></script>
 </head>
 <body>
 <main id="app"></main>
@@ -357,7 +415,11 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
       accept(res); loadError = "";
     }).catch(function () {
       if (!data) loadError = "Die Liste konnte nicht geladen werden. Prüf die Internetverbindung und lade die Seite neu.";
-    }).then(function () { if (!editing) render(); });
+    }).then(function () {
+      if (!editing) render();
+      var code = store("get", CODE_KEY);
+      if (data && thanksActive() && photoState === "locked" && !photoMsg && code) loadPhotos(code);
+    });
   }
   function errorText(code) {
     if (code === "wrong_code") return "Der Familiencode stimmt nicht.";
@@ -423,6 +485,20 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
   }
   var KATS = ["Getränke", "Essen", "Zubehör"];
   var ADD_LABEL = { "Getränke": "Getränk hinzufügen", "Essen": "Essen hinzufügen", "Zubehör": "Zubehör hinzufügen", "": "Posten hinzufügen" };
+  var S = 'fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"';
+  var ICONS = {
+    "Getränke": '<svg viewBox="0 0 30 24" ' + S + '><path d="M10 3h10l-1.2 6.2a3.9 3.9 0 0 1-7.6 0z"/><path d="M15 13.2V20M11.5 20.5h7"/><path d="M10.6 6.5h8.8" stroke="#d2a94b"/></svg>',
+    "Essen": '<svg viewBox="0 0 30 24" ' + S + '><circle cx="15" cy="12" r="7.5"/><circle cx="15" cy="12" r="4.2" stroke="#d2a94b"/><path d="M3 4v4.5a1.5 1.5 0 0 0 3 0V4M4.5 9v11"/><path d="M26.5 4c-1.6 2.2-1.6 6 0 7.5V20"/></svg>',
+    "Zubehör": '<svg viewBox="0 0 30 24" ' + S + '><rect x="11.5" y="10" width="7" height="10" rx="1"/><path d="M15 10V8.2M9.5 20.5h11"/><path d="M15 2.4c1.7 1.9 2.3 3.1 2.3 4.1a2.3 2.3 0 0 1-4.6 0c0-1 .6-2.2 2.3-4.1z" fill="#d2a94b" stroke="#d2a94b"/></svg>',
+    "Weitere": '<svg viewBox="0 0 30 24" ' + S + '><path d="M15 3.5l2.4 5 5.4.6-4 3.7 1.1 5.4L15 15.5l-4.9 2.7 1.1-5.4-4-3.7 5.4-.6z"/></svg>'
+  };
+  function catHeading(id, name) {
+    var icon = el("span", { class: "cat-icon", "aria-hidden": "true" });
+    icon.innerHTML = ICONS[name] || "";
+    var h2 = el("h2", { id: id }, [icon]);
+    h2.appendChild(document.createTextNode(name));
+    return h2;
+  }
   function catOf(i) { return KATS.indexOf(i.cat) >= 0 ? i.cat : ""; }
   function groups(items, keepEmpty) {
     var out = KATS.map(function (k) { return { key: k, name: k, items: items.filter(function (i) { return catOf(i) === k; }) }; });
@@ -455,7 +531,7 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
   function renderView() {
     if (!CONNECTED) {
       app.replaceChildren(renderHead(null), el("section", { class: "card" }, [
-        el("p", { class: "status bad", text: "Die Seite ist noch nicht mit der Tabelle verbunden. In index.html fehlt die Web-App-URL." })
+        el("p", { class: "status bad", text: "Die Seite ist noch nicht mit der Tabelle verbunden. Prüf, ob config.js im Repository liegt und die Web-App-URL enthält." })
       ]));
       return;
     }
@@ -470,7 +546,7 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
       var hid = "g-" + n;
       return el("section", { class: "group", "aria-labelledby": hid }, [
         el("div", { class: "group-head" }, [
-          el("h2", { id: hid, text: g.name }),
+          catHeading(hid, g.name),
           el("span", { class: "group-count", text: groupCount(g.items) })
         ]),
         el("ul", { class: "menu" }, g.items.map(function (i) {
@@ -492,7 +568,8 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
       el("p", { text: stand ? "Stand " + stand : "" }),
       el("button", { type: "button", class: "btn-ghost", text: "Liste bearbeiten", on: { click: function () { withCode(startEdit); } } })
     ]);
-    app.replaceChildren(renderHead(items), card, foot, renderNotes());
+    if (thanksActive()) app.replaceChildren(renderHead(items), renderThanks(), card, foot, renderNotes());
+    else app.replaceChildren(renderHead(items), card, foot, renderNotes());
   }
 
   function renderNotes() {
@@ -562,7 +639,7 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
     var sections = groups(draft.items, true).map(function (g, n) {
       var hid = "eg-" + n;
       return el("section", { class: "group", "aria-labelledby": hid }, [
-        el("div", { class: "group-head" }, [el("h2", { id: hid, text: g.name })]),
+        el("div", { class: "group-head" }, [catHeading(hid, g.name)]),
         g.items.length ? el("ul", { class: "menu" }, g.items.map(editRow)) : el("p", { class: "group-empty", text: "Noch nichts in dieser Kategorie." }),
         el("div", { class: "add-group" }, [el("button", { type: "button", class: "btn-plain", text: ADD_LABEL[g.key],
           on: { click: function () { addItem(g.key || "Essen"); } } })])
@@ -651,6 +728,241 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
         if (!editing) renderView();
       }).catch(function () { cnote = { text: errorText(""), bad: true }; if (!editing) renderView(); });
     });
+  }
+
+  /* ---------- Dankeschön und Fotos ---------- */
+
+  var photos = null;        // [{ id, time, name }], neueste zuerst
+  var photoUrls = {};       // id -> object URL
+  var photoState = "locked"; // locked | loading | ready | error
+  var photoMsg = "";
+  var upNote = { text: "", bad: false };
+  var upBusy = false;
+
+  function thanksActive() {
+    if (/[?&]danke(=|&|$)/.test(location.search)) return true;
+    var from = data && data.thanks && Date.parse(data.thanks.from);
+    return !!from && Date.now() >= from;
+  }
+
+  function photoError(code) {
+    if (code === "bad_type") return "Dieses Bildformat geht nicht. Bitte ein JPG oder PNG wählen.";
+    if (code === "too_big") return "Das Foto ist zu gross.";
+    if (code === "full") return "Es sind bereits sehr viele Fotos hochgeladen. Lösch zuerst ein paar.";
+    if (code === "empty") return "Bitte zuerst deinen Namen eintragen.";
+    if (code === "decode") return "Dieses Foto lässt sich im Browser nicht öffnen. Bitte als JPG speichern und nochmals versuchen.";
+    return errorText(code);
+  }
+
+  function b64ToUrl(b64, mime) {
+    var bin = atob(b64), n = bin.length, bytes = new Uint8Array(n);
+    for (var i = 0; i < n; i++) bytes[i] = bin.charCodeAt(i);
+    return URL.createObjectURL(new Blob([bytes], { type: mime || "image/jpeg" }));
+  }
+  function blobToB64(blob) {
+    return new Promise(function (res, rej) {
+      var r = new FileReader();
+      r.onload = function () { res(String(r.result).split(",")[1] || ""); };
+      r.onerror = function () { rej(new Error("read")); };
+      r.readAsDataURL(blob);
+    });
+  }
+  function shrink(file) {
+    return new Promise(function (res, rej) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        var s = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+        var c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(img.naturalWidth * s));
+        c.height = Math.max(1, Math.round(img.naturalHeight * s));
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        c.toBlob(function (b) { b ? res(b) : rej(new Error("decode")); }, "image/jpeg", 0.82);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); rej(new Error("decode")); };
+      img.src = url;
+    });
+  }
+
+  function loadPhotos(code) {
+    photoState = "loading"; photoMsg = ""; render();
+    post({ action: "listPhotos", code: code }).then(function (res) {
+      if (!res || !res.ok) {
+        handleCodeError(res);
+        photoState = res && res.error === "wrong_code" ? "locked" : "error";
+        photoMsg = errorText(res && res.error);
+        render(); return;
+      }
+      photos = (res.photos || []).slice().reverse();
+      photoState = "ready"; render();
+      fetchImages(code, photos.map(function (p) { return p.id; }));
+    }).catch(function () {
+      photoState = "error"; photoMsg = "Die Fotos konnten nicht geladen werden. Prüf die Internetverbindung."; render();
+    });
+  }
+  function fetchImages(code, ids) {
+    var queue = ids.filter(function (id) { return !photoUrls[id]; });
+    function worker() {
+      var id = queue.shift();
+      if (!id) return Promise.resolve();
+      return post({ action: "getPhoto", code: code, id: id }).then(function (res) {
+        if (res && res.ok && res.data) { photoUrls[id] = b64ToUrl(res.data, res.mime); showImage(id); }
+      }).catch(function () {}).then(worker);
+    }
+    for (var k = 0; k < 4; k++) worker();
+  }
+  function showImage(id) {
+    var url = photoUrls[id];
+    document.querySelectorAll('img[data-photo="' + id + '"]').forEach(function (img) {
+      img.src = url; img.classList.add("loaded");
+    });
+  }
+
+  function uploadFiles(files) {
+    var list = Array.prototype.slice.call(files || []);
+    if (!list.length || upBusy) return;
+    var name = compose.name.trim();
+    if (!name) { upNote = { text: photoError("empty"), bad: true }; render(); return; }
+    withCode(function (code) {
+      store("set", NAME_KEY, name);
+      upBusy = true;
+      var done = 0, failed = "";
+      function next() {
+        if (!list.length) {
+          upBusy = false;
+          upNote = failed
+            ? { text: (done ? done + " hochgeladen. " : "") + failed, bad: true }
+            : { text: done === 1 ? "Foto hochgeladen. Danke!" : done + " Fotos hochgeladen. Danke!", bad: false };
+          render(); return;
+        }
+        var file = list.shift();
+        upNote = { text: "Foto " + (done + 1) + " wird hochgeladen", bad: false }; render();
+        var small;
+        shrink(file).then(function (b) { small = b; return blobToB64(b); }).then(function (b64) {
+          return post({ action: "addPhoto", code: code, name: name, mime: "image/jpeg", data: b64 });
+        }).then(function (res) {
+          if (res && res.ok && res.photo) {
+            done++;
+            photoUrls[res.photo.id] = URL.createObjectURL(small);
+            photos = photos || [];
+            photos.unshift(res.photo);
+          } else {
+            handleCodeError(res);
+            failed = photoError(res && res.error);
+            if (res && res.error === "wrong_code") list = [];
+          }
+        }).catch(function (err) {
+          failed = photoError(err && err.message === "decode" ? "decode" : "");
+        }).then(next);
+      }
+      next();
+    });
+  }
+
+  function renderThanks() {
+    var t = (data && data.thanks) || {};
+    var kids = [
+      el("h2", { class: "thanks-title", id: "thanks-title", text: t.title || "Danke für den schönen Abend!" }),
+      el("p", { class: "thanks-text", text: t.text || "Teilt hier eure Fotos vom Weihnachtsessen." })
+    ];
+    if (photoState === "locked") {
+      if (photoMsg) kids.push(el("p", { class: "thanks-msg bad", text: photoMsg }));
+      kids.push(el("div", {}, [el("button", { type: "button", class: "btn-main", text: "Fotos ansehen",
+        on: { click: function () { withCode(loadPhotos); } } })]));
+    } else if (photoState === "loading") {
+      kids.push(el("p", { class: "thanks-msg", role: "status", text: "Fotos werden geladen" }));
+    } else if (photoState === "error") {
+      kids.push(el("p", { class: "thanks-msg bad", text: photoMsg }));
+      kids.push(el("div", {}, [el("button", { type: "button", class: "btn-ghost", text: "Nochmals versuchen",
+        on: { click: function () { withCode(loadPhotos); } } })]));
+    } else {
+      var file = el("input", { id: "photo-input", type: "file", accept: "image/*", multiple: true, class: "sr-label",
+        on: { change: function (e) { uploadFiles(e.target.files); e.target.value = ""; } } });
+      var nameIn = el("input", { id: "p-name", type: "text", maxlength: "40", autocomplete: "given-name", value: compose.name,
+        on: { input: function (e) { compose.name = e.target.value; } } });
+      kids.push(el("div", { class: "upload" }, [
+        el("div", { class: "field" }, [el("label", { for: "p-name", text: "Dein Name" }), nameIn]),
+        el("div", { class: "compose-actions" }, [
+          file,
+          el("label", { for: "photo-input", class: "btn-main file-btn" + (upBusy ? " is-busy" : ""), text: upBusy ? "Wird hochgeladen" : "Fotos hochladen" }),
+          upNote.text ? el("p", { class: "note" + (upNote.bad ? " bad" : ""), role: "status", text: upNote.text }) : null
+        ])
+      ]));
+      if (!photos.length) {
+        kids.push(el("p", { class: "thanks-msg", text: "Noch keine Fotos. Mach den Anfang!" }));
+      } else {
+        kids.push(el("ul", { class: "gallery" }, photos.map(function (p, idx) {
+          var img = el("img", { alt: "Foto von " + p.name, "data-photo": p.id, loading: "lazy" });
+          if (photoUrls[p.id]) { img.src = photoUrls[p.id]; img.classList.add("loaded"); }
+          return el("li", {}, [el("button", { type: "button", class: "tile", "aria-label": "Foto von " + p.name + " gross anzeigen",
+            on: { click: function () { openPhoto(idx); } } }, [img, el("span", { class: "tile-name", text: p.name })])]);
+        })));
+      }
+    }
+    return el("section", { class: "thanks", "aria-labelledby": "thanks-title" }, kids);
+  }
+
+  function openPhoto(start) {
+    var idx = start, armed = false, last = document.activeElement;
+    var img = el("img", { class: "lb-img", alt: "" });
+    var cap = el("p", { class: "lb-cap" });
+    var del = el("button", { type: "button", class: "btn-remove lb-del", text: "Foto löschen" });
+    var prev = el("button", { type: "button", class: "btn-ghost", text: "←", "aria-label": "Vorheriges Foto" });
+    var nextB = el("button", { type: "button", class: "btn-ghost", text: "→", "aria-label": "Nächstes Foto" });
+    var close = el("button", { type: "button", class: "btn-ghost", text: "Schliessen" });
+    var box = el("div", { class: "lightbox", role: "dialog", "aria-modal": "true", "aria-label": "Foto" }, [
+      el("div", { class: "lb-stage" }, [img]),
+      cap,
+      el("div", { class: "lb-tools" }, [prev, nextB, del, close])
+    ]);
+    var veil = el("div", { class: "veil lb-veil" }, [box]);
+    function show() {
+      var p = photos[idx]; if (!p) { shut(); return; }
+      armed = false; del.textContent = "Foto löschen";
+      img.alt = "Foto von " + p.name;
+      img.setAttribute("data-photo", p.id);
+      if (photoUrls[p.id]) img.src = photoUrls[p.id]; else img.removeAttribute("src");
+      cap.textContent = p.name + " · " + niceDate(p.time, true) + "  (" + (idx + 1) + " von " + photos.length + ")";
+      prev.disabled = idx === 0; nextB.disabled = idx === photos.length - 1;
+    }
+    function shut() {
+      document.removeEventListener("keydown", onKey);
+      veil.remove(); render();
+      if (last && last.focus && document.body.contains(last)) last.focus();
+    }
+    function go(d) { var j = idx + d; if (j >= 0 && j < photos.length) { idx = j; show(); } }
+    prev.addEventListener("click", function () { go(-1); });
+    nextB.addEventListener("click", function () { go(1); });
+    close.addEventListener("click", shut);
+    veil.addEventListener("click", function (e) { if (e.target === veil) shut(); });
+    function onKey(e) {
+      if (e.key === "Escape") shut();
+      else if (e.key === "ArrowLeft") go(-1);
+      else if (e.key === "ArrowRight") go(1);
+    }
+    document.addEventListener("keydown", onKey);
+    del.addEventListener("click", function () {
+      if (!armed) { armed = true; del.textContent = "Wirklich löschen?"; return; }
+      var p = photos[idx];
+      withCode(function (code) {
+        del.disabled = true;
+        post({ action: "deletePhoto", code: code, id: p.id }).then(function (res) {
+          del.disabled = false;
+          if (res && res.ok) {
+            photos.splice(idx, 1);
+            if (photoUrls[p.id]) { URL.revokeObjectURL(photoUrls[p.id]); delete photoUrls[p.id]; }
+            render();
+            if (!photos.length) { shut(); return; }
+            if (idx >= photos.length) idx = photos.length - 1;
+            show(); close.focus();
+          } else { handleCodeError(res); cap.textContent = errorText(res && res.error); }
+        }).catch(function () { del.disabled = false; cap.textContent = errorText(""); });
+      });
+    });
+    document.body.appendChild(veil);
+    show();
+    close.focus();
   }
 
   /* ---------- Schmuck ---------- */
