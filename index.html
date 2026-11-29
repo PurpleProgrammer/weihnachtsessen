@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Weihnachtsessen</title>
+<title>Weihnachtsessen Mitbringliste</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Gloock&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -257,6 +257,25 @@ textarea:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 .dialog input { border-color: rgba(18, 36, 29, 0.28); background: #fff; }
 .dialog .msg { color: var(--cranberry); min-height: 1.4em; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; }
+.group + .group { border-top: 1px solid rgba(18, 36, 29, 0.14); }
+.group { padding: 0.5rem 0 0.25rem; }
+.group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; padding-top: 0.5rem; }
+.group-head h2 {
+  margin: 0;
+  font-family: var(--display); font-weight: 400;
+  font-size: 1.625rem; line-height: 1.1;
+  color: var(--cranberry);
+}
+.group-count { font-size: 0.9375rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.group-empty { margin: 0; padding: 0.75rem 0; color: var(--muted); }
+.field select {
+  font: inherit; font-size: 1rem; width: 100%;
+  color: var(--ink); background: #fff;
+  border: 1.5px solid rgba(18, 36, 29, 0.28); border-radius: 4px;
+  padding: 0.5rem 0.625rem;
+}
+select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.add-group { padding: 0.75rem 0 0.5rem; }
 .sr-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>
 <script>
@@ -402,6 +421,20 @@ textarea:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
       return d.toLocaleString("de-CH", o);
     } catch (e) { return ""; }
   }
+  var KATS = ["Getränke", "Essen", "Zubehör"];
+  var ADD_LABEL = { "Getränke": "Getränk hinzufügen", "Essen": "Essen hinzufügen", "Zubehör": "Zubehör hinzufügen", "": "Posten hinzufügen" };
+  function catOf(i) { return KATS.indexOf(i.cat) >= 0 ? i.cat : ""; }
+  function groups(items, keepEmpty) {
+    var out = KATS.map(function (k) { return { key: k, name: k, items: items.filter(function (i) { return catOf(i) === k; }) }; });
+    var rest = items.filter(function (i) { return !catOf(i); });
+    if (rest.length) out.push({ key: "", name: "Weitere", items: rest });
+    return keepEmpty ? out : out.filter(function (g) { return g.items.length; });
+  }
+  function groupCount(items) {
+    var open = items.filter(function (i) { return !String(i.who || "").trim(); }).length;
+    if (!open) return "alles vergeben";
+    return open + " offen";
+  }
   function tallyText(items) {
     var open = items.filter(function (i) { return !i.who; }).length;
     if (!items.length) return "Noch nichts auf der Liste";
@@ -433,18 +466,27 @@ textarea:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
       return;
     }
     var items = data.items;
-    var list = el("ul", { class: "menu" }, items.map(function (i) {
-      return el("li", { class: "row" }, [
-        el("div", { class: "line" }, [
-          el("span", { class: "dish", text: i.dish }),
-          el("span", { class: "leader", "aria-hidden": "true" }),
-          i.who ? el("span", { class: "who", text: i.who }) : el("span", { class: "open", text: "noch offen" })
+    var sections = groups(items, false).map(function (g, n) {
+      var hid = "g-" + n;
+      return el("section", { class: "group", "aria-labelledby": hid }, [
+        el("div", { class: "group-head" }, [
+          el("h2", { id: hid, text: g.name }),
+          el("span", { class: "group-count", text: groupCount(g.items) })
         ]),
-        i.note ? el("p", { class: "remark", text: i.note }) : null
+        el("ul", { class: "menu" }, g.items.map(function (i) {
+          return el("li", { class: "row" }, [
+            el("div", { class: "line" }, [
+              el("span", { class: "dish", text: i.dish }),
+              el("span", { class: "leader", "aria-hidden": "true" }),
+              i.who ? el("span", { class: "who", text: i.who }) : el("span", { class: "open", text: "noch offen" })
+            ]),
+            i.note ? el("p", { class: "remark", text: i.note }) : null
+          ]);
+        }))
       ]);
-    }));
+    });
     var card = el("section", { class: "card", "aria-label": "Liste" },
-      [items.length ? list : el("p", { class: "empty", text: "Die Liste ist noch leer." })]);
+      items.length ? sections : [el("p", { class: "empty", text: "Die Liste ist noch leer." })]);
     var stand = niceDate(data.updated, true);
     var foot = el("div", { class: "foot" }, [
       el("p", { text: stand ? "Stand " + stand : "" }),
@@ -488,7 +530,7 @@ textarea:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
   }
 
   function renderEdit(focusId) {
-    var rows = draft.items.map(function (i, idx) {
+    function editRow(i) {
       function input(key, label, max, ph) {
         return el("div", { class: "field" + (key === "note" ? " wide" : "") }, [
           el("label", { for: key + "-" + i.id, text: label }),
@@ -496,26 +538,37 @@ textarea:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
             on: { input: function (e) { i[key] = e.target.value; } } })
         ]);
       }
+      var sel = el("select", { id: "cat-" + i.id, on: { change: function (e) { i.cat = e.target.value; renderEdit("cat-" + i.id); } } },
+        KATS.map(function (k) { return el("option", { value: k, text: k }); }));
+      sel.value = catOf(i) || "Essen";
+      var first = sameCatNeighbour(i, -1) < 0, last = sameCatNeighbour(i, 1) < 0;
       return el("li", { class: "edit-row" }, [
         el("div", { class: "fields" }, [
-          input("dish", "Gericht", "60"),
+          input("dish", "Posten", "60"),
           input("who", "Wer bringt es mit?", "60", "noch offen"),
-          input("note", "Bemerkung", "120", "z. B. für 10 Personen, vegetarisch")
+          input("note", "Bemerkung", "120", "z. B. für 10 Personen, vegetarisch"),
+          el("div", { class: "field" }, [el("label", { for: "cat-" + i.id, text: "Kategorie" }), sel])
         ]),
         el("div", { class: "tools" }, [
-          el("button", { type: "button", class: "btn-plain", text: "↑", "aria-label": "Nach oben schieben", disabled: idx === 0,
-            on: { click: function () { move(idx, -1); } } }),
-          el("button", { type: "button", class: "btn-plain", text: "↓", "aria-label": "Nach unten schieben", disabled: idx === draft.items.length - 1,
-            on: { click: function () { move(idx, 1); } } }),
+          el("button", { type: "button", class: "btn-plain", text: "↑", "aria-label": "Nach oben schieben", disabled: first,
+            on: { click: function () { move(i, -1); } } }),
+          el("button", { type: "button", class: "btn-plain", text: "↓", "aria-label": "Nach unten schieben", disabled: last,
+            on: { click: function () { move(i, 1); } } }),
           el("button", { type: "button", class: "btn-remove", text: "Entfernen",
-            on: { click: function () { draft.items.splice(idx, 1); renderEdit(); } } })
+            on: { click: function () { draft.items.splice(draft.items.indexOf(i), 1); renderEdit(); } } })
         ])
       ]);
+    }
+    var sections = groups(draft.items, true).map(function (g, n) {
+      var hid = "eg-" + n;
+      return el("section", { class: "group", "aria-labelledby": hid }, [
+        el("div", { class: "group-head" }, [el("h2", { id: hid, text: g.name })]),
+        g.items.length ? el("ul", { class: "menu" }, g.items.map(editRow)) : el("p", { class: "group-empty", text: "Noch nichts in dieser Kategorie." }),
+        el("div", { class: "add-group" }, [el("button", { type: "button", class: "btn-plain", text: ADD_LABEL[g.key],
+          on: { click: function () { addItem(g.key || "Essen"); } } })])
+      ]);
     });
-    var card = el("section", { class: "card", "aria-label": "Liste bearbeiten" }, [
-      el("ul", { class: "menu" }, rows),
-      el("div", { class: "add" }, [el("button", { type: "button", class: "btn-plain", text: "Gericht hinzufügen", on: { click: addItem } })])
-    ]);
+    var card = el("section", { class: "card", "aria-label": "Liste bearbeiten" }, sections);
     var bar = el("div", { class: "bar" }, [
       el("p", { class: "note" + (note.bad ? " bad" : ""), role: "status", text: note.text || "Die anderen sehen deine Änderungen nach dem Speichern." }),
       el("button", { type: "button", class: "btn-ghost", text: "Abbrechen", disabled: busy, on: { click: cancelEdit } }),
@@ -538,15 +591,20 @@ textarea:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
     window.scrollTo(0, 0);
   }
   function cancelEdit() { editing = false; draft = null; renderView(); }
-  function move(idx, dir) {
-    var j = idx + dir;
-    if (j < 0 || j >= draft.items.length) return;
-    var t = draft.items[idx]; draft.items[idx] = draft.items[j]; draft.items[j] = t;
+  function sameCatNeighbour(item, dir) {
+    var idx = draft.items.indexOf(item), c = catOf(item);
+    for (var j = idx + dir; j >= 0 && j < draft.items.length; j += dir) if (catOf(draft.items[j]) === c) return j;
+    return -1;
+  }
+  function move(item, dir) {
+    var idx = draft.items.indexOf(item), j = sameCatNeighbour(item, dir);
+    if (j < 0) return;
+    draft.items[idx] = draft.items[j]; draft.items[j] = item;
     renderEdit();
   }
-  function addItem() {
+  function addItem(cat) {
     var id = "i" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
-    draft.items.push({ id: id, dish: "", who: "", note: "" });
+    draft.items.push({ id: id, dish: "", who: "", note: "", cat: cat });
     renderEdit("dish-" + id);
   }
   function save() {
@@ -555,7 +613,7 @@ textarea:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
       busy = true; note = { text: "", bad: false }; renderEdit();
       post({ action: "saveList", code: code, baseVersion: draft.version, items: draft.items }).then(function (res) {
         busy = false;
-        if (res && res.ok) { accept(res); editing = false; draft = null; renderView(); return; }
+        if (res && res.ok) { accept(res); editing = false; draft = null; renderView(); window.scrollTo(0, 0); return; }
         handleCodeError(res);
         if (res && res.error === "conflict") {
           accept(res);
