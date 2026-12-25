@@ -752,18 +752,31 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
       r.readAsDataURL(blob);
     });
   }
+  var PHOTO_MAX_PX = 3000;
+  var PHOTO_MAX_BYTES = 4.8 * 1024 * 1024; // das Script nimmt höchstens 5 MB an
   function shrink(file) {
     return new Promise(function (res, rej) {
       var url = URL.createObjectURL(file);
       var img = new Image();
       img.onload = function () {
-        var s = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
-        var c = document.createElement("canvas");
-        c.width = Math.max(1, Math.round(img.naturalWidth * s));
-        c.height = Math.max(1, Math.round(img.naturalHeight * s));
-        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-        URL.revokeObjectURL(url);
-        c.toBlob(function (b) { b ? res(b) : rej(new Error("decode")); }, "image/jpeg", 0.82);
+        // Zu grosse Dateien schrittweise stärker komprimieren, zuletzt verkleinern.
+        var steps = [[PHOTO_MAX_PX, 0.9], [PHOTO_MAX_PX, 0.82], [PHOTO_MAX_PX, 0.72], [2400, 0.8], [1600, 0.8]];
+        function attempt(n) {
+          var s = Math.min(1, steps[n][0] / Math.max(img.naturalWidth, img.naturalHeight));
+          var c = document.createElement("canvas");
+          c.width = Math.max(1, Math.round(img.naturalWidth * s));
+          c.height = Math.max(1, Math.round(img.naturalHeight * s));
+          var g = c.getContext("2d");
+          g.imageSmoothingQuality = "high";
+          g.drawImage(img, 0, 0, c.width, c.height);
+          c.toBlob(function (b) {
+            c.width = c.height = 0;
+            if (b && b.size > PHOTO_MAX_BYTES && n < steps.length - 1) { attempt(n + 1); return; }
+            URL.revokeObjectURL(url);
+            b ? res(b) : rej(new Error("decode"));
+          }, "image/jpeg", steps[n][1]);
+        }
+        attempt(0);
       };
       img.onerror = function () { URL.revokeObjectURL(url); rej(new Error("decode")); };
       img.src = url;
