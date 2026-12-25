@@ -303,6 +303,13 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 .zip-link:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 .file-btn.is-busy { opacity: 0.6; cursor: progress; }
 #photo-input:focus-visible + .file-btn { outline: 3px solid var(--gold); outline-offset: 2px; }
+.help { background: rgba(14, 39, 31, 0.6); border-radius: 6px; padding: 0 0.875rem; }
+.help summary { padding: 0.75rem 0; font-weight: 600; cursor: pointer; }
+.help summary:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.help ol { margin: 0; padding: 0 0 0.875rem 1.375rem; display: flex; flex-direction: column; gap: 0.75rem; }
+.help li::marker { color: var(--gold); font-weight: 600; }
+.help strong { display: block; font-weight: 600; }
+.help span { color: #cfdcd5; }
 .gallery {
   list-style: none; margin: 0; padding: 0;
   display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 0.5rem;
@@ -317,9 +324,12 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 .tile img.loaded { opacity: 1; }
 .lb-veil { background: rgba(8, 22, 17, 0.94); }
 .lightbox { width: 100%; max-width: 60rem; display: flex; flex-direction: column; gap: 0.75rem; align-items: center; }
-.lb-stage { width: 100%; display: flex; justify-content: center; }
-.lb-img { max-width: 100%; max-height: 72vh; border-radius: 4px; background: rgba(238, 243, 240, 0.08); min-width: 8rem; min-height: 8rem; }
-.lb-img.is-preview { width: min(100%, 60rem); max-height: 72vh; object-fit: contain; }
+.lb-stage { position: relative; width: 100%; height: 66vh; overflow: hidden; }
+@supports (height: 100dvh) { .lb-stage { height: min(72dvh, calc(100dvh - 14rem)); min-height: 10rem; } }
+.lb-track { position: absolute; inset: 0; }
+.lb-track.is-moving { transition: transform .22s ease-out; }
+.lb-img { position: absolute; top: 0; width: 100%; height: 100%; padding: 0 0.25rem; object-fit: contain; -webkit-user-drag: none; }
+.lb-img:not([src]) { visibility: hidden; }
 .lb-cap { margin: 0; color: #cfdcd5; font-size: 0.9375rem; text-align: center; font-variant-numeric: tabular-nums; }
 .lb-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; }
 .lb-tools .lb-del { margin-left: 0; color: #ffb4bd; border-color: rgba(255, 180, 189, 0.5); padding: 0.625rem 1.125rem; font-weight: 600; }
@@ -912,6 +922,28 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
     });
   }
 
+  // Beim ersten Besuch (noch kein Familiencode gespeichert) ist die Anleitung aufgeklappt.
+  var helpOpen = !store("get", CODE_KEY);
+  function renderHelp() {
+    var touchy = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    var tap = touchy ? "Tippe" : "Klicke";
+    var steps = [
+      ["Fotos öffnen", tap + " auf «Fotos ansehen» und gib den Familiencode ein. Das ist nur beim ersten Mal nötig."],
+      ["Eigene Fotos hochladen", tap + " auf «Fotos hochladen» und wähle ein oder mehrere Bilder aus. Lass die Seite offen, bis «hochgeladen» erscheint."],
+      ["Gross ansehen", touchy ? "Tippe auf ein Foto. Wische nach links oder rechts, um weiterzublättern."
+        : "Klicke auf ein Foto. Mit den Pfeilen blätterst du weiter."],
+      ["Ein Foto behalten", CAN_SHARE ? "Öffne das Foto, tippe auf «Sichern oder teilen» und dann auf «Bild sichern». Es liegt danach in der App «Fotos»."
+        : "Öffne das Foto und " + (touchy ? "tippe" : "klicke") + " auf «Herunterladen»."],
+      ["Alle Fotos behalten", tap + " unter den Fotos auf «Alle als ZIP herunterladen». Am Computer geht das am einfachsten."]
+    ];
+    var box = el("details", { class: "help", open: helpOpen }, [
+      el("summary", { text: "So funktioniert es" }),
+      el("ol", {}, steps.map(function (s) { return el("li", {}, [el("strong", { text: s[0] }), el("span", { text: s[1] })]); }))
+    ]);
+    box.addEventListener("toggle", function () { helpOpen = box.open; });
+    return box;
+  }
+
   function renderThanks() {
     var t = (data && data.thanks) || {};
     var kids = [
@@ -938,6 +970,7 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
           upNote.text ? el("p", { class: "note" + (upNote.bad ? " bad" : ""), role: "status", text: upNote.text }) : null
         ])
       ]));
+      kids.push(renderHelp());
       if (!photos.length) {
         kids.push(el("p", { class: "thanks-msg", text: "Noch keine Fotos. Mach den Anfang!" }));
       } else {
@@ -950,6 +983,7 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
         kids.push(renderZip());
       }
     }
+    if (photoState !== "ready") kids.push(renderHelp());
     return el("section", { class: "thanks", "aria-labelledby": "thanks-title" }, kids);
   }
 
@@ -1079,7 +1113,12 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 
   function openPhoto(start) {
     var idx = start, armed = false, last = document.activeElement;
-    var img = el("img", { class: "lb-img", alt: "" });
+    // Drei Bilder nebeneinander: vorheriges, aktuelles, nächstes.
+    var slides = [-1, 0, 1].map(function () { return el("img", { class: "lb-img", alt: "", draggable: "false" }); });
+    var track = el("div", { class: "lb-track" }, slides);
+    var stage = el("div", { class: "lb-stage" }, [track]);
+    var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var pending = null, timer = 0, loadTimer = 0;
     var cap = el("p", { class: "lb-cap" });
     var del = el("button", { type: "button", class: "btn-remove lb-del", text: "Foto löschen" });
     var prev = el("button", { type: "button", class: "btn-ghost", text: "←", "aria-label": "Vorheriges Foto" });
@@ -1088,33 +1127,126 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
     var dl = el("button", { type: "button", class: "btn-main", text: CAN_SHARE ? "Sichern oder teilen" : "Herunterladen" });
     dl.addEventListener("click", function () { savePhoto(idx); });
     var box = el("div", { class: "lightbox", role: "dialog", "aria-modal": "true", "aria-label": "Foto" }, [
-      el("div", { class: "lb-stage" }, [img]),
+      stage,
       cap,
       el("div", { class: "lb-tools" }, [prev, nextB, dl, close, del])
     ]);
     var veil = el("div", { class: "veil lb-veil" }, [box]);
-    function show() {
-      var p = photos[idx]; if (!p) { shut(); return; }
+    function fill(img, j) {
+      var p = photos[j];
+      img.dataset.id = p ? p.id : "";
+      img.alt = p ? "Foto " + (j + 1) : "";
+      var url = p && (photoUrls[p.id] || thumbUrls[p.id]);
+      if (!url) img.removeAttribute("src");
+      else if (img.getAttribute("src") !== url) img.src = url;
+    }
+    function place() {
+      slides.forEach(function (img, k) {
+        img.style.left = (k - 1) * 100 + "%";
+        img.setAttribute("aria-hidden", k === 1 ? "false" : "true");
+        fill(img, idx + k - 1);
+      });
+      track.classList.remove("is-moving");
+      track.style.transform = "";
+    }
+    // Text und Knöpfe zum aktuellen Foto; das grosse Foto erst holen, wenn man kurz darauf bleibt.
+    function info() {
+      var p = photos[idx];
       armed = false; del.textContent = "Foto löschen";
-      img.alt = "Foto " + (idx + 1);
-      if (photoUrls[p.id] || thumbUrls[p.id]) img.src = photoUrls[p.id] || thumbUrls[p.id]; else img.removeAttribute("src");
-      img.classList.toggle("is-preview", !photoUrls[p.id]);
-var label = niceDate(p.time, true) + "  (" + (idx + 1) + " von " + photos.length + ")";
+      var label = niceDate(p.time, true) + "  (" + (idx + 1) + " von " + photos.length + ")";
       cap.textContent = label + (photoUrls[p.id] ? "" : ", wird geladen");
       dl.disabled = !photoUrls[p.id];
-      if (!photoUrls[p.id]) loadFull(p.id, function (ok) {
-        if (!photos[idx] || photos[idx].id !== p.id) return;
-        if (ok) { img.src = photoUrls[p.id]; img.classList.remove("is-preview"); dl.disabled = false; cap.textContent = label; }
-        else cap.textContent = label + ", grosse Version konnte nicht geladen werden";
-      });
       prev.disabled = idx === 0; nextB.disabled = idx === photos.length - 1;
+      clearTimeout(loadTimer);
+      if (photoUrls[p.id]) return;
+      loadTimer = setTimeout(function () {
+        loadFull(p.id, function (ok) {
+          if (ok) sharpen(p.id);
+          if (!photos[idx] || photos[idx].id !== p.id) return;
+          if (ok) { dl.disabled = false; cap.textContent = label; }
+          else cap.textContent = label + ", grosse Version konnte nicht geladen werden";
+        });
+      }, 250);
+    }
+    function sharpen(id) { // erst fertig dekodieren, dann tauschen, damit nichts flackert
+      var url = photoUrls[id], pre = new Image();
+      function swap() {
+        slides.forEach(function (img) { if (img.dataset.id === id && photoUrls[id] === url) img.src = url; });
+      }
+      pre.src = url;
+      if (pre.decode) pre.decode().then(swap, swap); else swap();
+    }
+    function show() {
+      settle();
+      if (!photos[idx]) { shut(); return; }
+      place(); info();
     }
     function shut() {
+      clearTimeout(timer); clearTimeout(loadTimer);
       document.removeEventListener("keydown", onKey);
       veil.remove(); render();
       if (last && last.focus && document.body.contains(last)) last.focus();
     }
-    function go(d) { var j = idx + d; if (j >= 0 && j < photos.length) { idx = j; show(); } }
+    function slideTo(x, after) {
+      pending = after;
+      track.classList.add("is-moving");
+      track.style.transform = "translateX(" + x + ")";
+      timer = setTimeout(settle, calm ? 0 : 230);
+    }
+    function settle() { // laufende Bewegung sofort abschliessen
+      if (!pending) return;
+      var f = pending; pending = null; clearTimeout(timer); f();
+    }
+    function go(d) {
+      settle();
+      var j = idx + d;
+      if (j < 0 || j >= photos.length) { slideTo("0", place); return; }
+      idx = j; info();
+      slideTo(d > 0 ? "-100%" : "100%", function () {
+        if (d > 0) slides.push(slides.shift()); else slides.unshift(slides.pop());
+        place();
+      });
+    }
+
+    /* Wischen: das Foto folgt dem Finger. Bei zwei Fingern oder Zoom bleibt alles dem Browser überlassen. */
+    var touch = null;
+    function zoomed() { return !!window.visualViewport && window.visualViewport.scale > 1.02; }
+    stage.addEventListener("touchstart", function (e) {
+      if (e.touches.length !== 1 || zoomed()) {
+        if (touch && touch.axis === "x") slideTo("0", place);
+        touch = null; return;
+      }
+      settle();
+      var t = e.touches[0];
+      touch = { x: t.clientX, y: t.clientY, dx: 0, axis: "", lastX: t.clientX, lastT: e.timeStamp, v: 0 };
+    }, { passive: true });
+    stage.addEventListener("touchmove", function (e) {
+      if (!touch || e.touches.length !== 1) return;
+      var t = e.touches[0], dx = t.clientX - touch.x, dy = t.clientY - touch.y;
+      if (!touch.axis && Math.max(Math.abs(dx), Math.abs(dy)) > 8) touch.axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+      if (touch.axis !== "x") return;
+      if (e.cancelable) e.preventDefault();
+      var dt = e.timeStamp - touch.lastT;
+      if (dt > 0) { touch.v = (t.clientX - touch.lastX) / dt; touch.lastX = t.clientX; touch.lastT = e.timeStamp; }
+      touch.dx = dx;
+      var edge = (dx > 0 && idx === 0) || (dx < 0 && idx === photos.length - 1);
+      track.classList.remove("is-moving");
+      track.style.transform = "translateX(" + (edge ? dx * 0.3 : dx) + "px)";
+    }, { passive: false });
+    stage.addEventListener("touchend", function (e) {
+      var t = touch; touch = null;
+      if (!t || t.axis !== "x") return;
+      var v = e.timeStamp - t.lastT > 100 ? 0 : t.v; // vor dem Loslassen angehalten
+      var far = Math.abs(t.dx) > stage.clientWidth * 0.25;
+      var flick = Math.abs(v) > 0.35 && Math.abs(t.dx) > 20 && v * t.dx > 0;
+      var back = Math.abs(v) > 0.35 && v * t.dx < 0; // zurückgewischt
+      if ((far && !back) || flick) go(t.dx < 0 ? 1 : -1); else slideTo("0", place);
+    });
+    stage.addEventListener("touchcancel", function () {
+      if (touch && touch.axis === "x") slideTo("0", place);
+      touch = null;
+    });
+
     prev.addEventListener("click", function () { go(-1); });
     nextB.addEventListener("click", function () { go(1); });
     close.addEventListener("click", shut);
@@ -1133,7 +1265,10 @@ var label = niceDate(p.time, true) + "  (" + (idx + 1) + " von " + photos.length
         post({ action: "deletePhoto", code: code, id: p.id }).then(function (res) {
           del.disabled = false;
           if (res && res.ok) {
-            photos.splice(idx, 1);
+            settle();
+            var at = photos.map(function (x) { return x.id; }).indexOf(p.id); // evtl. wurde inzwischen weitergewischt
+            if (at >= 0) photos.splice(at, 1);
+            if (at >= 0 && at < idx) idx--;
             if (photoUrls[p.id]) { URL.revokeObjectURL(photoUrls[p.id]); delete photoUrls[p.id]; delete photoBlobs[p.id]; }
             if (thumbUrls[p.id]) { URL.revokeObjectURL(thumbUrls[p.id]); delete thumbUrls[p.id]; }
             render();
