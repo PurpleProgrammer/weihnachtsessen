@@ -317,6 +317,7 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 .lightbox { width: 100%; max-width: 60rem; display: flex; flex-direction: column; gap: 0.75rem; align-items: center; }
 .lb-stage { width: 100%; display: flex; justify-content: center; }
 .lb-img { max-width: 100%; max-height: 72vh; border-radius: 4px; background: rgba(238, 243, 240, 0.08); min-width: 8rem; min-height: 8rem; }
+.lb-img.is-preview { width: min(100%, 60rem); max-height: 72vh; object-fit: contain; }
 .lb-cap { margin: 0; color: #cfdcd5; font-size: 0.9375rem; text-align: center; font-variant-numeric: tabular-nums; }
 .lb-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; }
 .lb-tools .lb-del { margin-left: 0; color: #ffb4bd; border-color: rgba(255, 180, 189, 0.5); padding: 0.625rem 1.125rem; font-weight: 600; }
@@ -505,7 +506,7 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
     return open + " von " + items.length + " noch offen";
   }
   function renderHead(items) {
-    var kids = [el("h1", { text: "Weihnachtsessen" }), el("p", { class: "lede", text: "Wer bringt was mit?" })];
+    var kids = [el("h1", { text: "Weihnachtsessen" }), thanksActive() ? null : el("p", { class: "lede", text: "Wer bringt was mit?" })];
     if (items) {
       var lights = el("div", { class: "lights", "aria-hidden": "true" },
         items.map(function (i) { return el("span", { class: "light" + (i.who ? " on" : "") }); }));
@@ -554,7 +555,8 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
       el("p", { text: stand ? "Stand " + stand : "" }),
       el("button", { type: "button", class: "btn-ghost", text: "Liste bearbeiten", on: { click: function () { withCode(startEdit); } } })
     ]);
-    if (thanksActive()) app.replaceChildren(renderHead(items), renderThanks(), card, foot, renderNotes());
+    // Nach dem Fest: nur noch Dankeschön, Fotos und Kommentare. Die Liste bleibt in der Tabelle gespeichert.
+    if (thanksActive()) app.replaceChildren(renderHead(null), renderThanks(), renderNotes());
     else app.replaceChildren(renderHead(items), card, foot, renderNotes());
   }
 
@@ -719,7 +721,9 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
   /* ---------- Dankeschön und Fotos ---------- */
 
   var photos = null;        // [{ id, time, name }], neueste zuerst
-  var photoUrls = {};       // id -> object URL
+  var photoUrls = {};       // id -> object URL des grossen Fotos
+  var thumbUrls = {};       // id -> object URL der Vorschau
+  var loadingFull = {};     // id -> wartende Rückmeldungen, solange das grosse Foto lädt
   var photoState = "locked"; // locked | loading | ready | error
   var photoMsg = "";
   var upNote = { text: "", bad: false };
@@ -739,10 +743,10 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
     return errorText(code);
   }
 
-  function b64ToUrl(b64, mime) {
+  function b64ToBlob(b64, mime) {
     var bin = atob(b64), n = bin.length, bytes = new Uint8Array(n);
     for (var i = 0; i < n; i++) bytes[i] = bin.charCodeAt(i);
-    return URL.createObjectURL(new Blob([bytes], { type: mime || "image/jpeg" }));
+    return new Blob([bytes], { type: mime || "image/jpeg" });
   }
   function blobToB64(blob) {
     return new Promise(function (res, rej) {
@@ -754,13 +758,15 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
   }
   var PHOTO_MAX_PX = 3000;
   var PHOTO_MAX_BYTES = 4.8 * 1024 * 1024; // das Script nimmt höchstens 5 MB an
-  function shrink(file) {
+  // Zu grosse Dateien schrittweise stärker komprimieren, zuletzt verkleinern.
+  var FULL_STEPS = [[PHOTO_MAX_PX, 0.9], [PHOTO_MAX_PX, 0.82], [PHOTO_MAX_PX, 0.72], [2400, 0.8], [1600, 0.8]];
+  var THUMB_STEPS = [[480, 0.72], [480, 0.55], [360, 0.55], [240, 0.5]];
+  var THUMB_MAX_BYTES = 36000; // muss als Text in eine Tabellenzelle passen
+  function resize(blob, steps, maxBytes) {
     return new Promise(function (res, rej) {
-      var url = URL.createObjectURL(file);
+      var url = URL.createObjectURL(blob);
       var img = new Image();
       img.onload = function () {
-        // Zu grosse Dateien schrittweise stärker komprimieren, zuletzt verkleinern.
-        var steps = [[PHOTO_MAX_PX, 0.9], [PHOTO_MAX_PX, 0.82], [PHOTO_MAX_PX, 0.72], [2400, 0.8], [1600, 0.8]];
         function attempt(n) {
           var s = Math.min(1, steps[n][0] / Math.max(img.naturalWidth, img.naturalHeight));
           var c = document.createElement("canvas");
@@ -771,7 +777,7 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
           g.drawImage(img, 0, 0, c.width, c.height);
           c.toBlob(function (b) {
             c.width = c.height = 0;
-            if (b && b.size > PHOTO_MAX_BYTES && n < steps.length - 1) { attempt(n + 1); return; }
+            if (b && b.size > maxBytes && n < steps.length - 1) { attempt(n + 1); return; }
             URL.revokeObjectURL(url);
             b ? res(b) : rej(new Error("decode"));
           }, "image/jpeg", steps[n][1]);
@@ -782,6 +788,8 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
       img.src = url;
     });
   }
+  function shrink(file) { return resize(file, FULL_STEPS, PHOTO_MAX_BYTES); }
+  function makeThumb(blob) { return resize(blob, THUMB_STEPS, THUMB_MAX_BYTES); }
 
   function loadPhotos(code) {
     photoState = "loading"; photoMsg = ""; render();
@@ -794,26 +802,68 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
       }
       photos = (res.photos || []).slice().reverse();
       photoState = "ready"; render();
-      fetchImages(code, photos.map(function (p) { return p.id; }));
+      fetchThumbs(code, photos.map(function (p) { return p.id; }));
     }).catch(function () {
       photoState = "error"; photoMsg = "Die Fotos konnten nicht geladen werden. Prüf die Internetverbindung."; render();
     });
   }
-  function fetchImages(code, ids) {
-    var queue = ids.filter(function (id) { return !photoUrls[id]; });
+  // Vorschaubilder kommen in Paketen zu 20 aus der Tabelle.
+  function fetchThumbs(code, ids) {
+    var todo = ids.filter(function (id) { return !thumbUrls[id]; });
+    var packs = [], missing = [];
+    for (var i = 0; i < todo.length; i += 20) packs.push(todo.slice(i, i + 20));
+    function worker() {
+      var pack = packs.shift();
+      if (!pack) return Promise.resolve();
+      return post({ action: "getThumbs", code: code, ids: pack }).then(function (res) {
+        var thumbs = (res && res.ok && res.thumbs) || {};
+        pack.forEach(function (id) {
+          if (thumbs[id]) setThumb(id, b64ToBlob(thumbs[id])); else missing.push(id);
+        });
+      }).catch(function () { missing = missing.concat(pack); }).then(worker);
+    }
+    Promise.all([worker(), worker()]).then(function () { buildMissing(code, missing); });
+  }
+  // Ältere Fotos ohne Vorschau: einmal gross laden, Vorschau erzeugen und speichern.
+  function buildMissing(code, ids) {
+    var queue = ids.slice();
     function worker() {
       var id = queue.shift();
       if (!id) return Promise.resolve();
-      return post({ action: "getPhoto", code: code, id: id }).then(function (res) {
-        if (res && res.ok && res.data) { photoUrls[id] = b64ToUrl(res.data, res.mime); showImage(id); }
+      return getFull(code, id).then(function (blob) { return makeThumb(blob); }).then(function (t) {
+        setThumb(id, t);
+        return blobToB64(t);
+      }).then(function (b64) {
+        return post({ action: "setThumb", code: code, id: id, thumb: b64 });
       }).catch(function () {}).then(worker);
     }
-    for (var k = 0; k < 4; k++) worker();
+    worker(); worker(); worker();
   }
-  function showImage(id) {
-    var url = photoUrls[id];
-    document.querySelectorAll('img[data-photo="' + id + '"]').forEach(function (img) {
-      img.src = url; img.classList.add("loaded");
+  function getFull(code, id) {
+    return post({ action: "getPhoto", code: code, id: id }).then(function (res) {
+      if (!res || !res.ok || !res.data) throw new Error("photo");
+      return b64ToBlob(res.data, res.mime);
+    });
+  }
+  function setThumb(id, blob) {
+    if (!thumbUrls[id]) thumbUrls[id] = URL.createObjectURL(blob);
+    document.querySelectorAll('img[data-thumb="' + id + '"]').forEach(function (img) {
+      img.src = thumbUrls[id]; img.classList.add("loaded");
+    });
+  }
+  // Grosses Foto erst beim Antippen holen; done(ok) meldet das Ergebnis.
+  function loadFull(id, done) {
+    if (photoUrls[id]) { done(true); return; }
+    if (loadingFull[id]) { loadingFull[id].push(done); return; }
+    loadingFull[id] = [done];
+    function finish(ok) {
+      var l = loadingFull[id] || []; delete loadingFull[id];
+      l.forEach(function (f) { f(ok); });
+    }
+    withCode(function (code) {
+      getFull(code, id).then(function (blob) {
+        photoUrls[id] = URL.createObjectURL(blob); finish(true);
+      }).catch(function () { finish(false); });
     });
   }
 
@@ -833,13 +883,16 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
         }
         var file = list.shift();
         upNote = { text: "Foto " + (done + 1) + " wird hochgeladen", bad: false }; render();
-        var small;
-        shrink(file).then(function (b) { small = b; return blobToB64(b); }).then(function (b64) {
-          return post({ action: "addPhoto", code: code, name: "Familie", /* Pflichtfeld im Script, wird nicht angezeigt */ mime: "image/jpeg", data: b64 });
+        var small, thumb, thumb64;
+        shrink(file).then(function (b) { small = b; return makeThumb(b); }).then(function (t) {
+          thumb = t; return blobToB64(t);
+        }).then(function (t64) { thumb64 = t64; return blobToB64(small); }).then(function (b64) {
+          return post({ action: "addPhoto", code: code, name: "Familie", /* Pflichtfeld im Script, wird nicht angezeigt */ mime: "image/jpeg", data: b64, thumb: thumb64 });
         }).then(function (res) {
           if (res && res.ok && res.photo) {
             done++;
             photoUrls[res.photo.id] = URL.createObjectURL(small);
+            thumbUrls[res.photo.id] = URL.createObjectURL(thumb);
             photos = photos || [];
             photos.unshift(res.photo);
           } else {
@@ -885,8 +938,8 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
         kids.push(el("p", { class: "thanks-msg", text: "Noch keine Fotos. Mach den Anfang!" }));
       } else {
         kids.push(el("ul", { class: "gallery" }, photos.map(function (p, idx) {
-          var img = el("img", { alt: "Foto " + (idx + 1), "data-photo": p.id, loading: "lazy" });
-          if (photoUrls[p.id]) { img.src = photoUrls[p.id]; img.classList.add("loaded"); }
+          var img = el("img", { alt: "Foto " + (idx + 1), "data-thumb": p.id });
+          if (thumbUrls[p.id]) { img.src = thumbUrls[p.id]; img.classList.add("loaded"); }
           return el("li", {}, [el("button", { type: "button", class: "tile", "aria-label": "Foto " + (idx + 1) + " gross anzeigen",
             on: { click: function () { openPhoto(idx); } } }, [img])]);
         })));
@@ -913,9 +966,15 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
       var p = photos[idx]; if (!p) { shut(); return; }
       armed = false; del.textContent = "Foto löschen";
       img.alt = "Foto " + (idx + 1);
-      img.setAttribute("data-photo", p.id);
-      if (photoUrls[p.id]) img.src = photoUrls[p.id]; else img.removeAttribute("src");
-      cap.textContent = niceDate(p.time, true) + "  (" + (idx + 1) + " von " + photos.length + ")";
+      if (photoUrls[p.id] || thumbUrls[p.id]) img.src = photoUrls[p.id] || thumbUrls[p.id]; else img.removeAttribute("src");
+      img.classList.toggle("is-preview", !photoUrls[p.id]);
+var label = niceDate(p.time, true) + "  (" + (idx + 1) + " von " + photos.length + ")";
+      cap.textContent = label + (photoUrls[p.id] ? "" : ", wird geladen");
+      if (!photoUrls[p.id]) loadFull(p.id, function (ok) {
+        if (!photos[idx] || photos[idx].id !== p.id) return;
+        if (ok) { img.src = photoUrls[p.id]; img.classList.remove("is-preview"); cap.textContent = label; }
+        else cap.textContent = label + ", grosse Version konnte nicht geladen werden";
+      });
       prev.disabled = idx === 0; nextB.disabled = idx === photos.length - 1;
     }
     function shut() {
@@ -944,6 +1003,7 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
           if (res && res.ok) {
             photos.splice(idx, 1);
             if (photoUrls[p.id]) { URL.revokeObjectURL(photoUrls[p.id]); delete photoUrls[p.id]; }
+            if (thumbUrls[p.id]) { URL.revokeObjectURL(thumbUrls[p.id]); delete thumbUrls[p.id]; }
             render();
             if (!photos.length) { shut(); return; }
             if (idx >= photos.length) idx = photos.length - 1;
