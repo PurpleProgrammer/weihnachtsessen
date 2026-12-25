@@ -406,7 +406,8 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
   }
   function accept(res) {
     if (res && Array.isArray(res.items)) {
-      data = { version: res.version, updated: res.updated, items: res.items, comments: res.comments || [] };
+      data = { version: res.version, updated: res.updated, items: res.items, comments: res.comments || [],
+        thanks: res.thanks || (data && data.thanks) || null };
     }
   }
   function refresh() {
