@@ -724,6 +724,7 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 
   var photos = null;        // [{ id, time, name }], neueste zuerst
   var photoUrls = {};       // id -> object URL des grossen Fotos
+  var photoBlobs = {};      // id -> grosses Foto als Datei (fürs Teilen-Menü)
   var thumbUrls = {};       // id -> object URL der Vorschau
   var loadingFull = {};     // id -> wartende Rückmeldungen, solange das grosse Foto lädt
   var photoState = "locked"; // locked | loading | ready | error
@@ -864,7 +865,7 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
     }
     withCode(function (code) {
       getFull(code, id).then(function (blob) {
-        photoUrls[id] = URL.createObjectURL(blob); finish(true);
+        photoBlobs[id] = blob; photoUrls[id] = URL.createObjectURL(blob); finish(true);
       }).catch(function () { finish(false); });
     });
   }
@@ -893,6 +894,7 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
         }).then(function (res) {
           if (res && res.ok && res.photo) {
             done++;
+            photoBlobs[res.photo.id] = small;
             photoUrls[res.photo.id] = URL.createObjectURL(small);
             thumbUrls[res.photo.id] = URL.createObjectURL(thumb);
             photos = photos || [];
@@ -962,6 +964,23 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
   function saveUrl(url, name) {
     var a = el("a", { href: url, download: name });
     document.body.appendChild(a); a.click(); a.remove();
+  }
+  // iPhone und iPad: Teilen-Menü öffnen, dort legt «Bild sichern» das Foto in der App «Fotos» ab.
+  var IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  var CAN_SHARE = IOS && (function () {
+    try { return !!navigator.share && navigator.canShare({ files: [new File(["x"], "x.jpg", { type: "image/jpeg" })] }); }
+    catch (e) { return false; }
+  })();
+  function savePhoto(idx) {
+    var p = photos[idx];
+    if (!p || !photoUrls[p.id]) return;
+    var url = photoUrls[p.id], name = photoName(idx);
+    if (!CAN_SHARE || !photoBlobs[p.id]) { saveUrl(url, name); return; }
+    navigator.share({ files: [new File([photoBlobs[p.id]], name, { type: "image/jpeg" })] }).catch(function (err) {
+      // Abgebrochen oder Menü schon offen: nichts tun. Sonst normal herunterladen.
+      if (err && (err.name === "AbortError" || err.name === "InvalidStateError")) return;
+      saveUrl(url, name);
+    });
   }
   var CRC = (function () {
     var t = new Uint32Array(256);
@@ -1066,8 +1085,8 @@ select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
     var prev = el("button", { type: "button", class: "btn-ghost", text: "←", "aria-label": "Vorheriges Foto" });
     var nextB = el("button", { type: "button", class: "btn-ghost", text: "→", "aria-label": "Nächstes Foto" });
     var close = el("button", { type: "button", class: "btn-ghost", text: "Schliessen" });
-    var dl = el("button", { type: "button", class: "btn-main", text: "Herunterladen" });
-    dl.addEventListener("click", function () { var p = photos[idx]; if (p && photoUrls[p.id]) saveUrl(photoUrls[p.id], photoName(idx)); });
+    var dl = el("button", { type: "button", class: "btn-main", text: CAN_SHARE ? "Sichern oder teilen" : "Herunterladen" });
+    dl.addEventListener("click", function () { savePhoto(idx); });
     var box = el("div", { class: "lightbox", role: "dialog", "aria-modal": "true", "aria-label": "Foto" }, [
       el("div", { class: "lb-stage" }, [img]),
       cap,
@@ -1115,7 +1134,7 @@ var label = niceDate(p.time, true) + "  (" + (idx + 1) + " von " + photos.length
           del.disabled = false;
           if (res && res.ok) {
             photos.splice(idx, 1);
-            if (photoUrls[p.id]) { URL.revokeObjectURL(photoUrls[p.id]); delete photoUrls[p.id]; }
+            if (photoUrls[p.id]) { URL.revokeObjectURL(photoUrls[p.id]); delete photoUrls[p.id]; delete photoBlobs[p.id]; }
             if (thumbUrls[p.id]) { URL.revokeObjectURL(thumbUrls[p.id]); delete thumbUrls[p.id]; }
             render();
             if (!photos.length) { shut(); return; }
